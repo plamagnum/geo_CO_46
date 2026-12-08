@@ -82,13 +82,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Список користувачів
-$users = $pdo->query('
+// Сортування та фільтри (GET)
+$sortMap = [
+    'name'    => 'u.last_name %s, u.first_name %s',
+    'school'  => 'sc.name IS NULL, sc.name %s, c.name %s, u.last_name',
+    'class'   => 'c.name IS NULL, c.name %s, sc.name %s, u.last_name',
+    'created' => 'u.created_at %s',
+];
+$sort = $_GET['sort'] ?? '';
+$dir = (($_GET['dir'] ?? 'asc') === 'desc') ? 'DESC' : 'ASC';
+$filterSchool = (int)($_GET['school_id'] ?? 0);
+$filterClass = (int)($_GET['class_id'] ?? 0);
+
+$orderBy = 'u.role DESC, u.created_at DESC';
+if (isset($sortMap[$sort])) {
+    $orderBy = 'u.role DESC, ' . str_replace('%s', $dir, $sortMap[$sort]);
+} else {
+    $sort = '';
+}
+$where = [];
+$params = [];
+if ($filterSchool > 0) { $where[] = 'u.school_id = ?'; $params[] = $filterSchool; }
+if ($filterClass > 0) { $where[] = 'u.class_id = ?'; $params[] = $filterClass; }
+
+$stmt = $pdo->prepare('
     SELECT u.*, c.name as class_name
     FROM users u
     LEFT JOIN classes c ON u.class_id = c.id
-    ORDER BY u.role DESC, u.created_at DESC
-')->fetchAll();
+    LEFT JOIN schools sc ON u.school_id = sc.id
+    ' . ($where ? 'WHERE ' . implode(' AND ', $where) : '') . '
+    ORDER BY ' . $orderBy);
+$stmt->execute($params);
+$users = $stmt->fetchAll();
+$allClasses = $pdo->query('SELECT id, name FROM classes ORDER BY name')->fetchAll();
+
+function sortLink(string $key, string $label, string $cur, string $dir): string
+{
+    $q = $_GET;
+    $q['sort'] = $key;
+    $q['dir'] = ($cur === $key && $dir === 'ASC') ? 'desc' : 'asc';
+    $arrow = $cur === $key ? ($dir === 'ASC' ? ' ▲' : ' ▼') : '';
+    return '<a href="?' . e(http_build_query($q)) . '" style="color:inherit;text-decoration:none">' . e($label) . $arrow . '</a>';
+}
 
 $schools = listSchools($pdo);
 
@@ -117,17 +152,35 @@ require_once __DIR__ . '/../includes/header.php';
 
 <p><a href="/admin/passwords.php" class="btn btn-outline btn-sm">🔒 Сейф паролів учнів</a></p>
 
+<form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
+    <input type="hidden" name="sort" value="<?= e($sort) ?>">
+    <input type="hidden" name="dir" value="<?= e(strtolower($dir)) ?>">
+    <select name="school_id" class="form-select-sm" onchange="this.form.submit()">
+        <option value="0">Усі школи</option>
+        <?php foreach ($schools as $sc): ?>
+            <option value="<?= (int)$sc['id'] ?>" <?= $filterSchool === (int)$sc['id'] ? 'selected' : '' ?>><?= e($sc['name']) ?></option>
+        <?php endforeach; ?>
+    </select>
+    <select name="class_id" class="form-select-sm" onchange="this.form.submit()">
+        <option value="0">Усі класи</option>
+        <?php foreach ($allClasses as $cl): ?>
+            <option value="<?= (int)$cl['id'] ?>" <?= $filterClass === (int)$cl['id'] ? 'selected' : '' ?>><?= e($cl['name']) ?></option>
+        <?php endforeach; ?>
+    </select>
+    <?php if ($filterSchool || $filterClass || $sort): ?><a href="?" class="btn btn-outline btn-sm">Скинути</a><?php endif; ?>
+</form>
+
 <div class="table-wrapper">
     <table class="admin-table">
         <thead>
             <tr>
                 <th>ID</th>
-                <th>Ім'я</th>
+                <th><?= sortLink('name', "Ім'я", $sort, $dir) ?></th>
                 <th>Email</th>
-                <th>Школа</th>
-                <th>Клас</th>
+                <th><?= sortLink('school', 'Школа', $sort, $dir) ?></th>
+                <th><?= sortLink('class', 'Клас', $sort, $dir) ?></th>
                 <th>Роль</th>
-                <th>Реєстрація</th>
+                <th><?= sortLink('created', 'Реєстрація', $sort, $dir) ?></th>
                 <th>Дії</th>
             </tr>
         </thead>
